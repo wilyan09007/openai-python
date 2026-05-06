@@ -724,6 +724,75 @@ def test_parse_pydantic_tool(client: OpenAI, respx_mock: MockRouter, monkeypatch
     )
 
 
+def test_duplicate_indexed_tool_call_deltas_in_first_chunk() -> None:
+    state = ChatCompletionStreamState()
+    state.handle_chunk(
+        cast(
+            ChatCompletionChunk,
+            ChatCompletionChunk.construct(
+                id="chatcmpl_test",
+                object="chat.completion.chunk",
+                created=0,
+                model="gpt-test",
+                choices=[
+                    {
+                        "index": 0,
+                        "finish_reason": None,
+                        "delta": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "functions.list_files:0",
+                                    "function": {"name": "list_files"},
+                                    "type": "function",
+                                },
+                                {
+                                    "index": 0,
+                                    "function": {"arguments": ' {"'},
+                                },
+                            ],
+                        },
+                    }
+                ],
+            ),
+        )
+    )
+    state.handle_chunk(
+        cast(
+            ChatCompletionChunk,
+            ChatCompletionChunk.construct(
+                id="chatcmpl_test",
+                object="chat.completion.chunk",
+                created=0,
+                model="gpt-test",
+                choices=[
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "function": {"arguments": 'path": "."}'},
+                                },
+                            ],
+                        },
+                    }
+                ],
+            ),
+        )
+    )
+
+    tool_calls = state.current_completion_snapshot.choices[0].message.tool_calls
+    assert tool_calls is not None
+    assert len(tool_calls) == 1
+    assert tool_calls[0].index == 0
+    assert tool_calls[0].id == "functions.list_files:0"
+    assert tool_calls[0].function.name == "list_files"
+    assert tool_calls[0].function.arguments == ' {"path": "."}'
+
+
 @pytest.mark.respx(base_url=base_url)
 def test_parse_multiple_pydantic_tools(client: OpenAI, respx_mock: MockRouter, monkeypatch: pytest.MonkeyPatch) -> None:
     class GetWeatherArgs(BaseModel):
